@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+backend/data/*.sqlite3
+backend/data/traces/*.json
+backend/data/eval/*.json
+.venv/
+*.egg-info/

@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Failure Forensics — AI Pipeline Trace Explorer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0C0F13;
+    --panel: #14181F;
+    --panel-raised: #1C212B;
+    --line: #272E39;
+    --line-soft: #1F2530;
+    --text: #E8EAED;
+    --text-dim: #8B93A1;
+    --text-faint: #5B6472;
+    --ok: #3FC28E;
+    --ok-bg: rgba(63,194,142,0.12);
+    --warn: #E3A83B;
+    --warn-bg: rgba(227,168,59,0.12);
+    --bad: #DD5B52;
+    --bad-bg: rgba(221,91,82,0.13);
+    --thread: #B84A42;
+    --tag: #E3A83B;
+    font-family: 'IBM Plex Sans', sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+  body { min-height: 100vh; }
+  ::selection { background: var(--thread); color: #fff; }
+
+  .mono { font-family: 'IBM Plex Mono', monospace; }
+  .display { font-family: 'Fraunces', serif; }
+
+  a { color: inherit; }
+  button {
+    font-family: 'IBM Plex Sans', sans-serif;
+    cursor: pointer;
+    border: 1px solid var(--line);
+    background: var(--panel-raised);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 8px 14px;
+    font-size: 13px;
+    transition: border-color .15s ease, background .15s ease;
+  }
+  button:hover { border-color: var(--text-faint); background: #232935; }
+  button:disabled { opacity: 0.45; cursor: not-allowed; }
+  button.primary { background: #2A2320; border-color: var(--tag); color: var(--tag); }
+  button.primary:hover { background: #322922; }
+  button.danger { border-color: var(--bad); color: var(--bad); background: rgba(221,91,82,0.08); }
+  button.ghost { background: transparent; border-color: transparent; color: var(--text-dim); padding: 6px 8px; }
+  button.ghost:hover { color: var(--text); background: var(--panel-raised); }
+
+  /* ---------- Top bar ---------- */
+  header.topbar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 16px 28px; border-bottom: 1px solid var(--line);
+    position: sticky; top: 0; background: rgba(12,15,19,0.92); backdrop-filter: blur(6px);
+    z-index: 50;
+  }
+  .brand { display: flex; align-items: baseline; gap: 10px; }
+  .brand .mark { font-size: 11px; letter-spacing: 0.18em; color: var(--tag); text-transform: uppercase; }
+  .brand h1 { font-size: 19px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+  .brand .case-no { color: var(--text-faint); font-size: 12px; }
+  .topbar-actions { display: flex; align-items: center; gap: 10px; }
+  .mode-pill {
+    font-size: 11px; padding: 4px 9px; border-radius: 20px; border: 1px solid var(--line);
+    color: var(--text-dim); letter-spacing: 0.03em;
+  }
+  .mode-pill.live { color: var(--ok); border-color: var(--ok); }
+  .mode-pill.mock { color: var(--warn); border-color: var(--warn); }
+
+  /* ---------- Tabs ---------- */
+  nav.tabs {
+    display: flex; gap: 2px; padding: 0 28px; border-bottom: 1px solid var(--line);
+    background: var(--bg);
+  }
+  nav.tabs button {
+    border: none; background: none; border-radius: 0; padding: 12px 16px;
+    color: var(--text-faint); font-size: 13px; font-weight: 500; letter-spacing: 0.02em;
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+  }
+  nav.tabs button.active { color: var(--text); border-bottom-color: var(--tag); }
+  nav.tabs button:hover { color: var(--text); background: none; }
+
+  main { padding: 24px 28px 80px; max-width: 1360px; margin: 0 auto; }
+  .hidden { display: none !important; }
+
+  /* ---------- Dashboard ---------- */
+  .stat-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px; margin-bottom: 28px; }
+  .stat-card {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px;
+  }
+  .stat-card .label { font-size: 11px; color: var(--text-faint); text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 8px; }
+  .stat-card .value { font-family: 'Fraunces', serif; font-size: 30px; font-weight: 600; }
+  .stat-card .value.bad { color: var(--bad); }
+  .stat-card .value.ok { color: var(--ok); }
+  .stat-card .value.warn { color: var(--tag); }
+
+  .panel-title {
+    font-family: 'Fraunces', serif; font-size: 15px; font-weight: 600; color: var(--text);
+    margin: 0 0 14px; display: flex; align-items: center; gap: 8px;
+  }
+  .panel-title .eyebrow { font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: var(--tag); letter-spacing: 0.1em; }
+
+  .two-col { display: grid; grid-template-columns: 1.3fr 1fr; gap: 18px; margin-bottom: 24px; }
+  .box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+
+  .bar-row { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; font-size: 12.5px; }
+  .bar-row .bar-label { width: 150px; color: var(--text-dim); flex-shrink: 0; text-transform: capitalize; }
+  .bar-track { flex: 1; height: 8px; background: var(--line-soft); border-radius: 4px; overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--thread); border-radius: 4px; }
+  .bar-count { width: 26px; text-align: right; color: var(--text-faint); font-family: 'IBM Plex Mono', monospace; }
+
+  .empty-state { color: var(--text-faint); font-size: 13px; padding: 24px 0; text-align: center; }
+
+  /* ---------- Trace table ---------- */
+  .toolbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; gap: 10px; flex-wrap: wrap; }
+  .filter-chips { display: flex; gap: 6px; }
+  .chip {
+    font-size: 12px; padding: 6px 12px; border-radius: 20px; border: 1px solid var(--line);
+    color: var(--text-dim); background: var(--panel);
+  }
+  .chip.active { color: var(--text); border-color: var(--text-faint); background: var(--panel-raised); }
+
+  table.trace-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.trace-table th {
+    text-align: left; color: var(--text-faint); font-weight: 500; text-transform: uppercase;
+    font-size: 10.5px; letter-spacing: 0.06em; padding: 8px 12px; border-bottom: 1px solid var(--line);
+  }
+  table.trace-table td { padding: 11px 12px; border-bottom: 1px solid var(--line-soft); }
+  table.trace-table tr.rowlink { cursor: pointer; }
+  table.trace-table tr.rowlink:hover td { background: var(--panel-raised); }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 7px; }
+  .status-dot.success { background: var(--ok); }
+  .status-dot.degraded { background: var(--warn); }
+  .status-dot.failure { background: var(--bad); }
+  .flag-badge {
+    font-size: 10px; color: var(--tag); border: 1px solid var(--tag); border-radius: 4px;
+    padding: 1px 6px; margin-left: 8px; letter-spacing: 0.04em;
+  }
+
+  /* ---------- Trace detail ---------- */
+  #detailView .back-link { color: var(--text-dim); font-size: 12.5px; margin-bottom: 16px; display: inline-block; }
+  #detailView .back-link:hover { color: var(--text); }
+  .detail-head { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 22px; }
+  .detail-head h2 { font-family: 'Fraunces', serif; font-size: 22px; margin: 0 0 6px; }
+  .detail-head .meta { color: var(--text-faint); font-size: 12.5px; font-family: 'IBM Plex Mono', monospace; }
+
+  /* pipeline chain */
+  .chain-wrap { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 26px 22px 18px; margin-bottom: 20px; }
+  .chain { display: flex; align-items: center; gap: 0; overflow-x: auto; padding-bottom: 6px; }
+  .chain-node {
+    flex: 0 0 150px; display: flex; flex-direction: column; align-items: center; gap: 8px;
+    cursor: pointer; padding: 6px; border-radius: 8px; position: relative;
+  }
+  .chain-node:hover .node-circle { transform: scale(1.06); }
+  .chain-node.selected .node-circle { outline: 2px solid var(--text); outline-offset: 3px; }
+  .node-circle {
+    width: 52px; height: 52px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    font-family: 'IBM Plex Mono', monospace; font-size: 15px; font-weight: 600; border: 2px solid var(--line);
+    transition: transform .12s ease; background: var(--panel-raised); color: var(--text-dim);
+  }
+  .node-circle.success { border-color: var(--ok); color: var(--ok); background: var(--ok-bg); }
+  .node-circle.degraded { border-color: var(--warn); color: var(--warn); background: var(--warn-bg); }
+  .node-circle.error, .node-circle.root { border-color: var(--bad); color: var(--bad); background: var(--bad-bg); }
+  .node-circle.root { box-shadow: 0 0 0 4px rgba(221,91,82,0.18); }
+  .node-label { font-size: 12.5px; text-align: center; text-transform: capitalize; color: var(--text); }
+  .node-sub { font-size: 10.5px; color: var(--text-faint); font-family: 'IBM Plex Mono', monospace; }
+  .root-pin {
+    position: absolute; top: -6px; right: 22px; font-size: 9px; color: var(--bad);
+    background: var(--bg); border: 1px solid var(--bad); border-radius: 3px; padding: 1px 5px;
+    letter-spacing: 0.06em;
+  }
+  .thread {
+    flex: 1 1 auto; height: 2px; background: repeating-linear-gradient(to right, var(--thread) 0 6px, transparent 6px 11px);
+    min-width: 24px; margin-top: -26px;
+  }
+
+  /* evidence card */
+  .evidence-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+  .evidence-card h3 { font-family: 'Fraunces', serif; font-size: 16px; margin: 0 0 4px; }
+  .evidence-card .conf-line { font-size: 12px; color: var(--text-dim); margin-bottom: 14px; }
+  .kv-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  .kv-block h4 { font-size: 10.5px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-faint); margin: 0 0 8px; }
+  pre.data-block {
+    background: var(--bg); border: 1px solid var(--line-soft); border-radius: 6px; padding: 12px;
+    font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: var(--text-dim);
+    max-height: 220px; overflow: auto; margin: 0; white-space: pre-wrap; word-break: break-word;
+  }
+
+  /* diagnosis */
+  .diagnosis-card { border: 1px solid var(--bad); background: rgba(221,91,82,0.06); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+  .diagnosis-card .tag-row { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .cat-tag {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--bad); border: 1px solid var(--bad);
+    border-radius: 4px; padding: 3px 8px; text-transform: uppercase; letter-spacing: 0.04em;
+  }
+  .diagnosis-card p { font-size: 13.5px; line-height: 1.55; color: var(--text); margin: 0 0 14px; }
+  .evidence-list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+  .evidence-item { font-size: 12.5px; padding: 10px 12px; border: 1px solid var(--line-soft); border-radius: 6px; background: var(--panel); }
+  .evidence-item .step { font-family: 'IBM Plex Mono', monospace; color: var(--text-dim); margin-right: 8px; }
+  .evidence-item .score { font-weight: 600; }
+  .confirm-row { display: flex; gap: 10px; align-items: center; }
+  .confirm-row textarea {
+    flex: 1; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; color: var(--text);
+    padding: 8px 10px; font-size: 12.5px; font-family: 'IBM Plex Sans', sans-serif; resize: vertical; min-height: 38px;
+  }
+
+  .flag-cta { text-align: center; padding: 24px; }
+  .flag-cta p { color: var(--text-dim); font-size: 13px; margin-bottom: 14px; }
+
+  .confirmed-banner {
+    display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 8px;
+    background: var(--ok-bg); border: 1px solid var(--ok); color: var(--ok); font-size: 12.5px; margin-bottom: 20px;
+  }
+
+  /* ---------- Eval tab ---------- */
+  .eval-toolbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+  table.eval-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.eval-table th { text-align: left; color: var(--text-faint); font-weight: 500; text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.06em; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  table.eval-table td { padding: 10px 12px; border-bottom: 1px solid var(--line-soft); }
+  .status-tag { font-size: 11px; padding: 2px 8px; border-radius: 4px; font-family: 'IBM Plex Mono', monospace; }
+  .status-tag.resolved { color: var(--ok); border: 1px solid var(--ok); }
+  .status-tag.still_failing { color: var(--bad); border: 1px solid var(--bad); }
+  .status-tag.unrun { color: var(--text-faint); border: 1px solid var(--line); }
+
+  .loading { color: var(--text-faint); font-size: 13px; padding: 40px 0; text-align: center; }
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: var(--panel-raised); border: 1px solid var(--line); color: var(--text);
+    padding: 10px 18px; border-radius: 8px; font-size: 13px; z-index: 100; opacity: 0;
+    transition: opacity .2s ease; pointer-events: none;
+  }
+  .toast.show { opacity: 1; }
+
+  @media (max-width: 900px) {
+    .stat-grid { grid-template-columns: repeat(2, 1fr); }
+    .two-col { grid-template-columns: 1fr; }
+    .kv-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="mark">Case File</span>
+    <h1>Failure Forensics</h1>
+    <span class="case-no mono" id="caseNo">— AI Pipeline Observability</span>
+  </div>
+  <div class="topbar-actions">
+    <span class="mode-pill mock" id="modePill">checking…</span>
+    <button id="seedBtn">Process 50 demo docs</button>
+  </div>
+</header>
+
+<nav class="tabs">
+  <button class="tab-btn active" data-tab="dashboard">Dashboard</button>
+  <button class="tab-btn" data-tab="traces">Traces</button>
+  <button class="tab-btn" data-tab="eval">Eval Dataset</button>
+</nav>
+
+<main>
+
+  <!-- DASHBOARD -->
+  <section id="tab-dashboard">
+    <div class="stat-grid" id="statGrid">
+      <div class="loading">Loading analytics…</div>
+    </div>
+    <div class="two-col">
+      <div class="box">
+        <div class="panel-title"><span class="eyebrow">01</span> Failures by pipeline step</div>
+        <div id="byStep"><div class="empty-state">No data yet — process some documents.</div></div>
+      </div>
+      <div class="box">
+        <div class="panel-title"><span class="eyebrow">02</span> Failures by category</div>
+        <div id="byCategory"><div class="empty-state">No data yet.</div></div>
+      </div>
+    </div>
+    <div class="box">
+      <div class="panel-title"><span class="eyebrow">03</span> Known issues resolved over time</div>
+      <div id="regressionTrend"><div class="empty-state">Run regression from the Eval Dataset tab to see trend data.</div></div>
+    </div>
+  </section>
+
+  <!-- TRACE LIST -->
+  <section id="tab-traces" class="hidden">
+    <div id="listView">
+      <div class="toolbar">
+        <div class="filter-chips" id="filterChips">
+          <span class="chip active" data-filter="all">All</span>
+          <span class="chip" data-filter="failure">Failure</span>
+          <span class="chip" data-filter="degraded">Degraded</span>
+          <span class="chip" data-filter="success">Success</span>
+        </div>
+        <button id="refreshTraces">Refresh</button>
+      </div>
+      <table class="trace-table">
+        <thead>
+          <tr><th>Status</th><th>Trace ID</th><th>Document</th><th>Confidence</th><th>Timestamp</th><th></th></tr>
+        </thead>
+        <tbody id="traceRows"></tbody>
+      </table>
+      <div id="tracesEmpty" class="empty-state hidden">No traces yet — click "Process 50 demo docs" up top to generate some.</div>
+    </div>
+
+    <div id="detailView" class="hidden">
+      <a class="back-link" id="backToList">&larr; Back to trace list</a>
+      <div class="detail-head">
+        <div>
+          <h2 id="detailFilename">—</h2>
+          <div class="meta" id="detailMeta">—</div>
+        </div>
+        <div id="detailStatusBadge"></div>
+      </div>
+
+      <div class="chain-wrap">
+        <div class="chain" id="chain"></div>
+      </div>
+
+      <div id="confirmedBanner"></div>
+      <div id="diagnosisArea"></div>
+      <div id="evidencePanel"></div>
+      <div id="flagArea"></div>
+    </div>
+  </section>
+
+  <!-- EVAL DATASET -->
+  <section id="tab-eval" class="hidden">
+    <div class="eval-toolbar">
+      <div class="panel-title" style="margin:0;"><span class="eyebrow">Eval</span> Accumulated regression cases</div>
+      <button id="runRegressionBtn" class="primary">Run regression</button>
+    </div>
+    <table class="eval-table">
+      <thead>
+        <tr><th>Eval ID</th><th>Failing step</th><th>Category</th><th>Created</th><th>Last run status</th></tr>
+      </thead>
+      <tbody id="evalRows"></tbody>
+    </table>
+    <div id="evalEmpty" class="empty-state hidden">No eval cases yet. Flag a failed trace and confirm its diagnosis to create one.</div>
+  </section>
+
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const API = '';
+let currentTrace = null;
+let currentFilter = 'all';
+
+// ---------------- utils ----------------
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2200);
+}
+function fmtTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+}
+async function api(path, opts) {
+  const res = await fetch(API + path, opts);
+  if (!res.ok) {
+    const body = await res.text();
+    throw new Error(`${res.status}: ${body}`);
+  }
+  return res.json();
+}
+
+// ---------------- tabs ----------------
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    document.querySelectorAll('main > section').forEach(s => s.classList.add('hidden'));
+    document.getElementById('tab-' + btn.dataset.tab).classList.remove('hidden');
+    if (btn.dataset.tab === 'dashboard') loadDashboard();
+    if (btn.dataset.tab === 'traces') { showList(); loadTraces(); }
+    if (btn.dataset.tab === 'eval') loadEval();
+  });
+});
+
+// ---------------- health / mode ----------------
+async function loadHealth() {
+  try {
+    const h = await api('/api/health');
+    const pill = document.getElementById('modePill');
+    pill.textContent = h.llm_mode === 'live' ? 'LIVE · OpenAI' : 'MOCK LLM · offline';
+    pill.className = 'mode-pill ' + (h.llm_mode === 'live' ? 'live' : 'mock');
+  } catch (e) { /* backend not up yet */ }
+}
+
+// ---------------- dashboard ----------------
+async function loadDashboard() {
+  const grid = document.getElementById('statGrid');
+  try {
+    const a = await api('/api/analytics');
+    grid.innerHTML = `
+      <div class="stat-card"><div class="label">Total traces</div><div class="value">${a.total_traces}</div></div>
+      <div class="stat-card"><div class="label">Failed / degraded</div><div class="value bad">${a.failed_traces}</div></div>
+      <div class="stat-card"><div class="label">Failure rate</div><div class="value warn">${(a.failure_rate*100).toFixed(1)}%</div></div>
+      <div class="stat-card"><div class="label">Flagged</div><div class="value">${a.flagged_traces}</div></div>
+      <div class="stat-card"><div class="label">LLM mode</div><div class="value" style="font-size:16px;">${a.llm_mode}</div></div>
+    `;
+    renderBars('byStep', a.failures_by_step.map(x => ({ label: x.step, count: x.count })));
+    renderBars('byCategory', a.failures_by_category.map(x => ({ label: x.category.replace(/_/g,' '), count: x.count })));
+  } catch (e) {
+    grid.innerHTML = `<div class="empty-state">Backend not reachable yet.</div>`;
+  }
+  loadRegressionTrend();
+}
+
+function renderBars(elId, items) {
+  const el = document.getElementById(elId);
+  if (!items.length) { el.innerHTML = '<div class="empty-state">No failures recorded yet.</div>'; return; }
+  const max = Math.max(...items.map(i => i.count));
+  el.innerHTML = items.map(i => `
+    <div class="bar-row">
+      <div class="bar-label">${i.label}</div>
+      <div class="bar-track"><div class="bar-fill" style="width:${(i.count/max*100).toFixed(0)}%"></div></div>
+      <div class="bar-count">${i.count}</div>
+    </div>
+  `).join('');
+}
+
+async function loadRegressionTrend() {
+  const el = document.getElementById('regressionTrend');
+  try {
+    const hist = await api('/api/eval/history');
+    const withRuns = hist.filter(h => h.last_run_status);
+    if (!withRuns.length) {
+      el.innerHTML = '<div class="empty-state">Run regression from the Eval Dataset tab to see trend data.</div>';
+      return;
+    }
+    const resolved = withRuns.filter(h => h.last_run_status === 'resolved').length;
+    const failing = withRuns.filter(h => h.last_run_status === 'still_failing').length;
+    const total = resolved + failing;
+    el.innerHTML = `
+      <div class="bar-row"><div class="bar-label">Resolved</div>
+        <div class="bar-track"><div class="bar-fill" style="width:${total? (resolved/total*100):0}%; background: var(--ok);"></div></div>
+        <div class="bar-count">${resolved}</div></div>
+      <div class="bar-row"><div class="bar-label">Still failing</div>
+        <div class="bar-track"><div class="bar-fill" style="width:${total? (failing/total*100):0}%; background: var(--bad);"></div></div>
+        <div class="bar-count">${failing}</div></div>
+    `;
+  } catch (e) { el.innerHTML = '<div class="empty-state">No regression data yet.</div>'; }
+}
+
+// ---------------- trace list ----------------
+function showList() {
+  document.getElementById('listView').classList.remove('hidden');
+  document.getElementById('detailView').classList.add('hidden');
+}
+function showDetail() {
+  document.getElementById('listView').classList.add('hidden');
+  document.getElementById('detailView').classList.remove('hidden');
+}
+
+document.getElementById('backToList').addEventListener('click', showList);
+
+document.querySelectorAll('#filterChips .chip').forEach(chip => {
+  chip.addEventListener('click', () => {
+    document.querySelectorAll('#filterChips .chip').forEach(c => c.classList.remove('active'));
+    chip.classList.add('active');
+    currentFilter = chip.dataset.filter;
+    loadTraces();
+  });
+});
+document.getElementById('refreshTraces').addEventListener('click', loadTraces);
+
+async function loadTraces() {
+  const tbody = document.getElementById('traceRows');
+  const empty = document.getElementById('tracesEmpty');
+  const url = currentFilter === 'all' ? '/api/traces' : `/api/traces?status=${currentFilter}`;
+  try {
+    const rows = await api(url);
+    if (!rows.length) {
+      tbody.innerHTML = '';
+      empty.classList.remove('hidden');
+      return;
+    }
+    empty.classList.add('hidden');
+    tbody.innerHTML = rows.map(r => `
+      <tr class="rowlink" data-id="${r.trace_id}">
+        <td><span class="status-dot ${r.status}"></span>${r.status}</td>
+        <td class="mono">${r.trace_id}</td>
+        <td>${r.filename}${r.flagged ? '<span class="flag-badge">FLAGGED</span>' : ''}</td>
+        <td class="mono">${r.final_score != null ? r.final_score.toFixed(2) : '—'}</td>
+        <td class="mono">${fmtTime(r.timestamp)}</td>
+        <td>&rarr;</td>
+      </tr>
+    `).join('');
+    tbody.querySelectorAll('tr.rowlink').forEach(tr => {
+      tr.addEventListener('click', () => openTrace(tr.dataset.id));
+    });
+  } catch (e) {
+    tbody.innerHTML = '';
+    empty.textContent = 'Could not load traces: ' + e.message;
+    empty.classList.remove('hidden');
+  }
+}
+
+// ---------------- trace detail ----------------
+const STEP_INITIALS = { intake: 'IN', extraction: 'EX', classification: 'CL', summarization: 'SU' };
+
+async function openTrace(traceId) {
+  const t = await api(`/api/traces/${traceId}`);
+  currentTrace = t;
+  renderDetail(t);
+  showDetail();
+}
+
+function renderDetail(t) {
+  document.getElementById('detailFilename').textContent = t.filename;
+  document.getElementById('detailMeta').textContent = `${t.trace_id} · ${fmtTime(t.created_at)} · avg confidence ${t.final_score ?? '—'}`;
+  const badge = document.getElementById('detailStatusBadge');
+  badge.innerHTML = `<span class="status-dot ${t.status}"></span>${t.status.toUpperCase()}`;
+
+  renderChain(t);
+
+  document.getElementById('confirmedBanner').innerHTML = '';
+  document.getElementById('evidencePanel').innerHTML = '';
+
+  if (t.root_cause) {
+    renderDiagnosis(t);
+  } else {
+    document.getElementById('diagnosisArea').innerHTML = '';
+  }
+
+  renderFlagArea(t);
+
+  // auto-select first non-intake span
+  const target = t.spans.find(s => s.step_name !== 'intake');
+  if (target) selectSpan(target.span_id);
+}
+
+function renderChain(t) {
+  const chain = document.getElementById('chain');
+  const rootSpanId = t.root_cause ? t.root_cause.root_cause_span_id : null;
+  chain.innerHTML = t.spans.map((s, i) => {
+    const isRoot = s.span_id === rootSpanId;
+    const cls = isRoot ? 'root' : s.status;
+    const node = `
+      <div class="chain-node" data-span="${s.span_id}">
+        ${isRoot ? '<div class="root-pin">ROOT CAUSE</div>' : ''}
+        <div class="node-circle ${cls}">${STEP_INITIALS[s.step_name] || '??'}</div>
+        <div class="node-label">${s.step_name}</div>
+        <div class="node-sub">${s.confidence != null ? 'conf ' + s.confidence + '/5' : s.latency_ms.toFixed(0)+'ms'}</div>
+      </div>`;
+    const thread = i < t.spans.length - 1 ? '<div class="thread"></div>' : '';
+    return node + thread;
+  }).join('');
+  chain.querySelectorAll('.chain-node').forEach(n => {
+    n.addEventListener('click', () => selectSpan(n.dataset.span));
+  });
+}
+
+function selectSpan(spanId) {
+  document.querySelectorAll('.chain-node').forEach(n => n.classList.toggle('selected', n.dataset.span === spanId));
+  const span = currentTrace.spans.find(s => s.span_id === spanId);
+  if (!span) return;
+  const panel = document.getElementById('evidencePanel');
+  panel.innerHTML = `
+    <div class="evidence-card">
+      <h3>${span.step_name} <span class="mono" style="font-size:11px;color:var(--text-faint);">${span.span_id}</span></h3>
+      <div class="conf-line">
+        Status: <strong>${span.status}</strong>
+        ${span.confidence != null ? ` · Confidence: <strong>${span.confidence}/5</strong>` : ''}
+        · Latency: ${span.latency_ms.toFixed(0)}ms
+        ${span.llm_call ? ` · Model: ${span.llm_call.model} · ${span.llm_call.input_tokens + span.llm_call.output_tokens} tok` : ''}
+      </div>
+      <div class="kv-grid">
+        <div class="kv-block"><h4>Step input</h4><pre class="data-block">${escapeHtml(JSON.stringify(span.input, null, 2))}</pre></div>
+        <div class="kv-block"><h4>Step output</h4><pre class="data-block">${escapeHtml(JSON.stringify(span.output, null, 2))}</pre></div>
+        ${span.llm_call ? `<div class="kv-block"><h4>Prompt sent</h4><pre class="data-block">${escapeHtml(span.llm_call.prompt)}</pre></div>
+        <div class="kv-block"><h4>Raw LLM response</h4><pre class="data-block">${escapeHtml(span.llm_call.raw_response)}</pre></div>` : ''}
+        ${span.error ? `<div class="kv-block"><h4>Error</h4><pre class="data-block">${escapeHtml(span.error)}</pre></div>` : ''}
+      </div>
+    </div>
+  `;
+}
+
+function escapeHtml(s) {
+  return (s || '').replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+}
+
+function renderDiagnosis(t) {
+  const d = t.root_cause;
+  const area = document.getElementById('diagnosisArea');
+  area.innerHTML = `
+    <div class="diagnosis-card">
+      <div class="tag-row">
+        <span class="cat-tag">${d.category.replace(/_/g,' ')}</span>
+        <span class="mono" style="font-size:11px;color:var(--text-faint);">root cause: ${d.root_cause_step || 'none identified'}</span>
+      </div>
+      <p>${escapeHtml(d.explanation)}</p>
+      <div class="evidence-list">
+        ${d.evidence.map(e => `
+          <div class="evidence-item">
+            <span class="step">${e.step_name}</span>
+            <span class="score" style="color:${e.quality_score <= 3 ? 'var(--bad)' : 'var(--ok)'}">quality ${e.quality_score}/5</span>
+            — ${escapeHtml(e.reasoning)}
+          </div>`).join('')}
+      </div>
+      ${d.human_confirmed == null ? `
+        <div class="confirm-row">
+          <textarea id="correctionInput" placeholder="Optional: paste the corrected output, for the eval dataset…"></textarea>
+          <button class="primary" id="confirmBtn">Confirm diagnosis</button>
+          <button id="overrideBtn">Override</button>
+        </div>
+      ` : ''}
+    </div>
+  `;
+
+  if (d.human_confirmed == null) {
+    document.getElementById('confirmBtn').addEventListener('click', () => confirmDiagnosis(true));
+    document.getElementById('overrideBtn').addEventListener('click', () => confirmDiagnosis(false));
+  } else {
+    document.getElementById('confirmedBanner').innerHTML = `
+      <div class="confirmed-banner">
+        ${d.human_confirmed ? '✓ Diagnosis confirmed — added to the eval dataset.' : '✕ Diagnosis overridden by reviewer.'}
+      </div>`;
+  }
+}
+
+async function confirmDiagnosis(confirmed) {
+  const correctionEl = document.getElementById('correctionInput');
+  const correction = correctionEl ? correctionEl.value.trim() || null : null;
+  try {
+    const res = await api(`/api/traces/${currentTrace.trace_id}/confirm`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirmed, human_correction: correction }),
+    });
+    currentTrace = res.trace;
+    renderDetail(currentTrace);
+    toast(confirmed ? 'Confirmed. Eval case created.' : 'Diagnosis overridden.');
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+function renderFlagArea(t) {
+  const area = document.getElementById('flagArea');
+  if (t.status === 'success' && !t.flagged) {
+    area.innerHTML = `<div class="flag-cta"><p>This trace completed successfully. You can still flag it if the output looks wrong.</p><button id="flagBtn">Flag as bad output</button></div>`;
+  } else if (!t.flagged) {
+    area.innerHTML = `<div class="flag-cta"><p>This trace shows a ${t.status} status. Run backward trace analysis to find the root cause.</p><button class="primary" id="flagBtn">Diagnose root cause</button></div>`;
+  } else {
+    area.innerHTML = '';
+  }
+  const btn = document.getElementById('flagBtn');
+  if (btn) btn.addEventListener('click', flagTrace);
+}
+
+async function flagTrace() {
+  const area = document.getElementById('flagArea');
+  area.innerHTML = `<div class="loading">Walking backward through spans, judging each step…</div>`;
+  try {
+    const t = await api(`/api/traces/${currentTrace.trace_id}/flag`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}),
+    });
+    currentTrace = t;
+    renderDetail(t);
+  } catch (e) { toast('Error: ' + e.message); }
+}
+
+// ---------------- eval dataset ----------------
+async function loadEval() {
+  const tbody = document.getElementById('evalRows');
+  const empty = document.getElementById('evalEmpty');
+  try {
+    const cases = await api('/api/eval/cases');
+    if (!cases.length) { tbody.innerHTML = ''; empty.classList.remove('hidden'); return; }
+    empty.classList.add('hidden');
+    tbody.innerHTML = cases.map(c => `
+      <tr>
+        <td class="mono">${c.eval_id}</td>
+        <td>${c.failing_step}</td>
+        <td>${c.failure_category.replace(/_/g,' ')}</td>
+        <td class="mono">${fmtTime(c.created_at)}</td>
+        <td>${c.last_run_status ? `<span class="status-tag ${c.last_run_status}">${c.last_run_status.replace('_',' ')}</span>` : '<span class="status-tag unrun">not run</span>'}</td>
+      </tr>
+    `).join('');
+  } catch (e) { tbody.innerHTML = ''; empty.textContent = 'Error loading eval cases.'; empty.classList.remove('hidden'); }
+}
+
+document.getElementById('runRegressionBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('runRegressionBtn');
+  btn.disabled = true; btn.textContent = 'Running…';
+  try {
+    const result = await api('/api/eval/run_regression', { method: 'POST' });
+    toast(`Regression complete: ${result.resolved} resolved, ${result.still_failing} still failing`);
+    loadEval();
+  } catch (e) { toast('Error: ' + e.message); }
+  btn.disabled = false; btn.textContent = 'Run regression';
+});
+
+// ---------------- seed demo ----------------
+document.getElementById('seedBtn').addEventListener('click', async () => {
+  const btn = document.getElementById('seedBtn');
+  btn.disabled = true; btn.textContent = 'Processing 50 documents…';
+  try {
+    const result = await api('/api/demo/seed?n=50', { method: 'POST' });
+    toast(`Processed ${result.processed} documents, ${result.failed_or_degraded} flagged for review`);
+    loadDashboard();
+  } catch (e) { toast('Error: ' + e.message); }
+  btn.disabled = false; btn.textContent = 'Process 50 demo docs';
+});
+
+// ---------------- init ----------------
+loadHealth();
+loadDashboard();
+document.getElementById('caseNo').textContent = `Case #${new Date().toISOString().slice(0,10).replace(/-/g,'')}`;
+</script>
+</body>
+</html>

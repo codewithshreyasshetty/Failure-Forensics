@@ -1,0 +1,11 @@
+services:
+  failure-forensics:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      # Set your OpenAI key to switch from mock mode to live LLM calls.
+      # Leave unset to run fully offline with the deterministic mock LLM.
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+    volumes:
+      - ./backend/data:/app/backend/data
